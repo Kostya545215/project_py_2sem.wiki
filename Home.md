@@ -1,0 +1,171 @@
+## Wiki страничка нашего бота
+# опишу принцип работы кода insert.py
+
+/// импорт необходимых библиотек для работы юотма и работы с БД
+import telebot as tb
+from telebot import types
+import sqlite3
+
+bot = tb.TeleBot('6406717020:AAEJYdw0pjQE-cykfr5tzrw3sDmUic8PdQw') ///здесь идет подключение к боту по его индивидуальному токену
+/// массивы, в которых хранится информация о задаче
+section1 = []
+subsection1 = []
+diff1 = []
+task = []
+answer1 = []
+image = ['']
+
+
+/// показ главного меню с разделами
+def generate_physics_menu(chat_id):
+    markup = types.InlineKeyboardMarkup(row_width=1) ///< переменная определяющая количество кнопок в строке и хранящая их названия
+    mechanics = types.InlineKeyboardButton('Механика', callback_data='sect1')
+    thermodynamics = tb.types.InlineKeyboardButton('Термодинамика и МКТ', callback_data='sect2')
+    electricity = tb.types.InlineKeyboardButton('Электричество и магнетизм', callback_data='sect3')
+    optics = tb.types.InlineKeyboardButton('Оптика', callback_data='sect4')
+    quantums = tb.types.InlineKeyboardButton('Квантовая и ядерная физика', callback_data='sect5')
+    markup.add(mechanics, thermodynamics, electricity, optics, quantums) /// добавление названий кнопок
+    bot.send_message(chat_id, '<b>Выберите раздел физики куда вы хотите добавить задачу</b>',
+                     reply_markup=markup, parse_mode='html') /// вывод текста и кнопок
+
+
+/// Функция которая запускает режим добавления и выводит меню разделов при написании команды /add_problem
+@bot.message_handler(commands=['add_problem'])
+def topic(message):
+    bot.delete_message(message.chat.id, message.message_id)/// удаление предыдущего сообщения
+    #bot.send_message(message.chat.id, 'включен режим добавления задач')
+    generate_physics_menu(message.chat.id)
+
+
+/// функция добавляющая фото к задаче
+@bot.message_handler(content_types=['photo'])
+def handle_photo(message):
+    photo = message.photo[-1]
+    file_info = bot.get_file(photo.file_id)
+    downloaded_file = bot.download_file(file_info.file_path)
+    /// подключение к базе данных и управление ею с помощью cursor
+    conn = sqlite3.connect('физика.db')
+    cursor = conn.cursor()
+    cursor.execute('SELECT max( id ) FROM задачи')
+    id = int(cursor.fetchall()[0][0])+1
+    /// Здесь указывается путь до папки где будут сохраняться картинки
+    save_path = \
+        f'C:/Users/Admin/Desktop/bot/pythonProject/images/photo_{section1[-1]}_{subsection1[-1]}_{diff1[-1]}_id{id}.jpg'
+    image.append(save_path)
+    #print(section1[-1], subsection1[-1], diff1[-1], task[-1], answer1[-1], image[-1])
+    with open(save_path, 'wb') as new_file:
+        new_file.write(downloaded_file)
+    bot.reply_to(message, 'Фотография сохранена.')
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    yes = types.InlineKeyboardButton('Все верно', callback_data='да')
+    no = types.InlineKeyboardButton('Редактировать', callback_data='нет')
+    markup.add(yes, no)
+    task_photo = open(save_path, 'rb')
+    bot.send_photo(message.chat.id, task_photo,
+                   caption=f'Ваша задача: {task[-1]}. \n Ответ: {answer1[-1]} ', reply_markup=markup)
+
+
+/// блок функций действующих после нажатия кнопок
+@bot.callback_query_handler(func=lambda callback: True)
+def callback_message(callback):
+    /// реализация меню подразделов
+    def subsection(section, *args):
+        c = 0
+        buttons = []
+        for i in args:
+            c += 1
+            buttons.append(types.InlineKeyboardButton(str(i), callback_data=f'{section}_{c}'))
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        markup.add(*buttons)
+        bot.delete_message(callback.message.chat.id, callback.message.message_id)
+        bot.send_message(callback.message.chat.id, f'<b>Выберите подраздел</b>', reply_markup=markup, parse_mode='html')
+    /// реализация задачи без картинки
+    if callback.data == 'нет_фото':
+        image[-1] = None
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        yes = types.InlineKeyboardButton('Все верно', callback_data='да')
+        no = types.InlineKeyboardButton('Редактировать', callback_data='нет')
+        markup.add(yes, no)
+
+        bot.send_message(callback.message.chat.id, f'Ваша задача {task[-1]}. Ответ: {answer1[-1]} ',
+                         reply_markup=markup)
+    /// Добавление задачи в базу данных при корректном вводе
+    if callback.data == 'да':
+        bot.delete_message(callback.message.chat.id, callback.message.message_id)
+        conn = sqlite3.connect('физика.db')
+        cursor = conn.cursor()
+        cursor.execute(
+            'INSERT INTO задачи (раздел, подраздел,сложность, задача, ответ, фото) VALUES (?,?,?,?,?,?)',
+            (section1[-1], subsection1[-1], diff1[-1], task[-1], answer1[-1], image[-1]))
+
+        print(section1[-1], subsection1[-1], diff1[-1], task[-1], answer1[-1])
+        conn.commit() /// сохранение изменений в БД
+        conn.close()
+
+        bot.send_message(callback.message.chat.id, 'Задача успешно добавлена')
+        generate_physics_menu(callback.message.chat.id)
+    /// пвоторение блока функций по вводу задачи при необходимости редактирования
+    if callback.data == 'нет':
+        bot.delete_message(callback.message.chat.id, callback.message.message_id)
+        #bot.send_message(callback.message.chat.id, '')
+        mess = bot.send_message(callback.message.chat.id, 'Введите задачу')
+        bot.register_next_step_handler(mess, task_insert)
+
+    sections = {
+        'sect1': ('sect1', 'Кинематика', 'Динамика', 'Статика'),
+        'sect2': ('sect2', 'Молекулярная физика', 'Изопроцессы', 'Влажность', 'Тепловые процессы'),
+        'sect3': ('sect3', 'Электростатика', 'Электродинамика', 'Электромагнитные волны', 'Магнетизм'),
+        'sect4': ('sect4', 'Геометрическая оптика', 'Волновая оптика'),
+        'sect5': ('sect5', 'Квантовая механика', 'Радиоактивность', 'Специальная теория относительности'),
+    }
+
+    if callback.data in sections:
+        subsection(*sections[callback.data])
+    /// реализация выбора сложности задачи
+    if callback.data.startswith('sect') and len(list(map(str, callback.data.split('_')))) == 2:
+        bot.delete_message(callback.message.chat.id, callback.message.message_id)
+        #print(callback.data)
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        first = types.InlineKeyboardButton('1', callback_data=f'{callback.data}_1')
+        second = types.InlineKeyboardButton('2', callback_data=f'{callback.data}_2')
+        third = types.InlineKeyboardButton('3', callback_data=f'{callback.data}_3')
+        fourth = types.InlineKeyboardButton('4', callback_data=f'{callback.data}_4')
+        markup.add(first, second, third, fourth)
+
+        bot.send_message(callback.message.chat.id, 'Выберите уровень сложности', reply_markup=markup)
+    /// здесь происходит сбор информации о выбранных разделах подразделах и сложности
+    /// запускается процесс ввода новой задачи
+    if callback.data.startswith('sect') and len(list(map(str, callback.data.split('_')))) == 3:
+        bot.delete_message(callback.message.chat.id, callback.message.message_id)
+
+        /// эти переменные запоминают путь до задачи
+        search = callback.data.split('_')
+        section = search[0]
+        subsection = search[1]
+        diff = search[2]
+        section1.append(section)
+        subsection1.append(subsection)
+        diff1.append(diff)
+        #print(section, subsection, diff)
+        mess = bot.send_message(callback.message.chat.id, 'Введите задачу')
+        bot.register_next_step_handler(mess, task_insert) /// переход к ф-ии task_insert
+
+
+/// Добавление текста задачи
+def task_insert(message):
+    task.append(message.text) /// команда, сохраняющая предыдущее сообщение
+    bot.send_message(message.chat.id, "Введите ответ к задаче")
+    bot.register_next_step_handler(message, ans)
+
+
+/// Добавление ответа к задаче
+def ans(message):
+    answer1.append(message.text)
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    image = types.InlineKeyboardButton('Фото не прилагается', callback_data='нет_фото')
+    markup.add(image)
+    bot.send_message(message.chat.id, "Отправьте фото к задаче, если оно прилагается", reply_markup=markup)
+
+
+bot.polling(none_stop=True)
+## Теперь перейдем к файлу tasks_output.py
